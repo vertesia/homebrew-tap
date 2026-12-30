@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Update Tarmon
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+
+permissions:
+  contents: write
+  attestations: read
+
+concurrency:
+  group: stable-formula
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify and install latest signed formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=vertesia/tarmon
+          count="$(gh api "repos/$repo/releases" --jq '[.[] | select(.draft == false and .prerelease == false)] | length')"
+          if [[ "$count" == 0 ]]; then
+            echo 'Waiting for the first stable release.'
+            exit 0
+          fi
+          tag="$(gh api "repos/$repo/releases/latest" --jq .tag_name)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh release download "$tag" --repo "$repo" --pattern tarmon.rb --dir "$RUNNER_TEMP"
+          gh attestation verify "$RUNNER_TEMP/tarmon.rb" --repo "$repo" \
+            --signer-workflow "$repo/.github/workflows/release.yml" --source-ref "refs/tags/$tag"
+          grep -Fx "  version \"${tag#v}\"" "$RUNNER_TEMP/tarmon.rb"
+          ruby -c "$RUNNER_TEMP/tarmon.rb"
+          mkdir -p Formula
+          cp "$RUNNER_TEMP/tarmon.rb" Formula/tarmon.rb
+          git add Formula/tarmon.rb
+          if git diff --cached --quiet; then
+            echo 'Formula is current.'
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Update tarmon to $tag"
+          git push origin HEAD:main
