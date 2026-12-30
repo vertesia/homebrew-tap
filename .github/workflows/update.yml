@@ -25,12 +25,14 @@ jobs:
         run: |
           set -euo pipefail
           repo=vertesia/tarmon
-          count="$(gh api "repos/$repo/releases" --jq '[.[] | select(.draft == false and .prerelease == false)] | length')"
-          if [[ "$count" == 0 ]]; then
+          status="$(curl -sS -L --retry 3 --output "$RUNNER_TEMP/latest.json" --write-out '%{http_code}' \
+            "https://api.github.com/repos/$repo/releases/latest")"
+          if [[ "$status" == 404 && ! -f Formula/tarmon.rb ]]; then
             echo 'Waiting for the first stable release.'
             exit 0
           fi
-          tag="$(gh api "repos/$repo/releases/latest" --jq .tag_name)"
+          [[ "$status" == 200 ]]
+          tag="$(jq -er 'select(.draft == false and .prerelease == false) | .tag_name' "$RUNNER_TEMP/latest.json")"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh release download "$tag" --repo "$repo" --pattern tarmon.rb --dir "$RUNNER_TEMP"
           gh attestation verify "$RUNNER_TEMP/tarmon.rb" --repo "$repo" \
